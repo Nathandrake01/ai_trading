@@ -1,0 +1,80 @@
+🤖 AI/ML TRADER - QUICK START
+==============================
+
+✅ BTC data already downloaded
+
+🎯 Training Random Forest model (fastest option)...
+
+✅ Loaded 51840 bars from data/btc_5m.csv
+
+============================================================
+WALK-FORWARD CROSS-VALIDATION
+============================================================
+Model: rf, Task: binary, Folds: 3
+Window size: 128, Horizon: 5
+Traceback (most recent call last):
+  File "/home/ubuntu/ai_ml_trader/hybrid_seq_ai_trader.py", line 1413, in <module>
+    main()
+  File "/home/ubuntu/ai_ml_trader/hybrid_seq_ai_trader.py", line 1351, in main
+    results = walk_forward_cv(
+  File "/home/ubuntu/ai_ml_trader/hybrid_seq_ai_trader.py", line 731, in walk_forward_cv
+    all_windows = make_windows(df_features, window_size, stride=1)
+  File "/home/ubuntu/ai_ml_trader/hybrid_seq_ai_trader.py", line 208, in make_windows
+    eng_features = window_df[feature_cols].iloc[-1].values
+  File "/home/ubuntu/.local/lib/python3.10/site-packages/pandas/core/frame.py", line 3773, in __getitem__
+    data = self._take_with_is_copy(indexer, axis=1)
+  File "/home/ubuntu/.local/lib/python3.10/site-packages/pandas/core/generic.py", line 3948, in _take_with_is_copy
+    result = self._take(indices=indices, axis=axis)
+  File "/home/ubuntu/.local/lib/python3.10/site-packages/pandas/core/generic.py", line 3932, in _take
+    new_data = self._mgr.take(
+  File "/home/ubuntu/.local/lib/python3.10/site-packages/pandas/core/internals/managers.py", line 963, in take
+    return self.reindex_indexer(
+  File "/home/ubuntu/.local/lib/python3.10/site-packages/pandas/core/internals/managers.py", line 740, in reindex_indexer
+    new_blocks = self._slice_take_blocks_ax0(
+  File "/home/ubuntu/.local/lib/python3.10/site-packages/pandas/core/internals/managers.py", line 898, in _slice_take_blocks_ax0
+    nb = blk.take_nd(taker, axis=0, new_mgr_locs=mgr_locs)
+  File "/home/ubuntu/.local/lib/python3.10/site-packages/pandas/core/internals/blocks.py", line 945, in take_nd
+    new_values = algos.take_nd(
+  File "/home/ubuntu/.local/lib/python3.10/site-packages/pandas/core/array_algos/take.py", line 117, in take_nd
+    return _take_nd_ndarray(arr, indexer, axis, fill_value, allow_fill)
+  File "/home/ubuntu/.local/lib/python3.10/site-packages/pandas/core/array_algos/take.py", line 155, in _take_nd_ndarray
+    out = np.empty(out_shape, dtype=dtype, order="F")
+KeyboardInterrupt
+🤖 AI/ML TRADER - QUICK START
+==============================
+
+✅ BTC data already downloaded
+
+🎯 Training Random Forest model (fastest option)...
+
+✅ Loaded 51840 bars from data/btc_5m.csv
+
+============================================================
+WALK-FORWARD CROSS-VALIDATION
+============================================================
+Model: rf, Task: binary, Folds: 3
+Window size: 128, Horizon: 5
+Created 51692 windows
+
+--- Fold 1/3 ---
+Train: 12923, Val: 6461, Test: 6461
+✅ Built Random Forest model for binary
+Training tree model...
+  Val Accuracy: 0.7500, Precision: 0.3929, Recall: 0.0418, F1: 0.0756
+Traceback (most recent call last):
+  File "/home/ubuntu/ai_ml_trader/hybrid_seq_ai_trader.py", line 1413, in <module>
+    main()
+  File "/home/ubuntu/ai_ml_trader/hybrid_seq_ai_trader.py", line 1351, in main
+    results = walk_forward_cv(
+  File "/home/ubuntu/ai_ml_trader/hybrid_seq_ai_trader.py", line 756, in walk_forward_cv
+    results = backtest_fold(model_dict, test_windows, df, model_type, task, **kwargs)
+TypeError: backtest_fold() got an unexpected keyword argument 'epochs'
+
+==============================
+✅ Training Complete!
+
+Next steps:
+1. View results in models/ directory
+2. Run forward test: python3 hybrid_seq_ai_trader.py --csv data/btc_5m.csv --model rf --forward_test_days 10
+3. Start web dashboard: python3 web_monitor.py
+

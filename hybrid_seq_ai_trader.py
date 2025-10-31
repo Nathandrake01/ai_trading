@@ -998,8 +998,9 @@ def paper_trade(df: pd.DataFrame, model_dict: Dict, model_type: str,
 
 # ==================== SAVE & LOAD ====================
 
-def save_artifacts(results: Dict, model_type: str, output_dir: str = 'models'):
-    """Save model, results, and logs"""
+def save_artifacts(results: Dict, model_type: str, task: str, window_size: int, 
+                  horizon: int, threshold: float, output_dir: str = 'models'):
+    """Save model, results, and logs with metadata"""
     Path(output_dir).mkdir(exist_ok=True)
     timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
     
@@ -1008,7 +1009,9 @@ def save_artifacts(results: Dict, model_type: str, output_dir: str = 'models'):
                    key=lambda x: x['results']['metrics']['sharpe'])
     
     model_path = f"{output_dir}/{model_type}_model_{timestamp}.pkl"
+    metadata_path = f"{output_dir}/{model_type}_model_{timestamp}_metadata.json"
     
+    # Save model
     if model_type in ['rf', 'xgb']:
         joblib.dump(best_fold['model'], model_path)
     else:
@@ -1016,12 +1019,43 @@ def save_artifacts(results: Dict, model_type: str, output_dir: str = 'models'):
     
     print(f"✅ Saved model to {model_path}")
     
+    # Save model metadata (critical for loading later)
+    seq_length = results['fold_results'][0]['model']['model'].state_dict() if model_type not in ['rf', 'xgb'] else None
+    n_features = len(best_fold['model']['scaler'].feature_names_in_) if best_fold['model'].get('scaler') and hasattr(best_fold['model']['scaler'], 'feature_names_in_') else 'unknown'
+    
+    metadata = {
+        'model_type': model_type,
+        'task': task,
+        'timestamp': timestamp,
+        'window_size': window_size,
+        'horizon': horizon,
+        'threshold': threshold,
+        'best_fold': best_fold['fold'],
+        'best_sharpe': best_fold['results']['metrics']['sharpe'],
+        'best_return': best_fold['results']['metrics']['total_return'],
+        'python_version': sys.version,
+        'model_path': model_path,
+        'scaler_path': f"{output_dir}/{model_type}_scaler_{timestamp}.pkl" if best_fold['model'].get('scaler') else None
+    }
+    
+    # Save scaler separately if exists
+    if best_fold['model'].get('scaler'):
+        scaler_path = metadata['scaler_path']
+        joblib.dump(best_fold['model']['scaler'], scaler_path)
+        print(f"✅ Saved scaler to {scaler_path}")
+    
+    with open(metadata_path, 'w') as f:
+        json.dump(metadata, f, indent=2, default=str)
+    
+    print(f"✅ Saved metadata to {metadata_path}")
+    
     # Save results
     results_path = f"{output_dir}/{model_type}_results_{timestamp}.json"
     
     # Convert numpy/torch to JSON-serializable
     json_results = {
         'model_type': model_type,
+        'task': task,
         'timestamp': timestamp,
         'combined_metrics': results['combined_metrics'],
         'fold_metrics': [
@@ -1056,6 +1090,111 @@ def save_artifacts(results: Dict, model_type: str, output_dir: str = 'models'):
             pd.DataFrame(trades).to_csv(trades_path, index=False)
     
     print(f"✅ Saved equity curves and trade logs")
+    print(f"\n🎯 MODEL SAVED: {model_path}")
+    print(f"   To use this model later, run:")
+    print(f"   python3 hybrid_seq_ai_trader.py --load_model {model_path} --forward_test_days 10")
+    
+    return metadata_path
+
+
+def load_model(model_path: str, metadata_path: str = None) -> Dict:
+    """
+    Load a trained model from disk
+    
+    Args:
+        model_path: Path to model file (.pkl)
+        metadata_path: Path to metadata JSON (optional, auto-detected)
+    
+    Returns:
+        Dict with 'model', 'scaler', 'metadata'
+    """
+    print(f"\n📥 Loading model from: {model_path}")
+    
+    if not Path(model_path).exists():
+        raise FileNotFoundError(f"Model file not found: {model_path}")
+    
+    # Auto-detect metadata path
+    if metadata_path is None:
+        metadata_path = model_path.replace('.pkl', '_metadata.json')
+    
+    if not Path(metadata_path).exists():
+        print(f"⚠️  Metadata file not found: {metadata_path}")
+        print(f"   Model will load but some parameters may need to be specified manually")
+        metadata = {}
+    else:
+        with open(metadata_path, 'r') as f:
+            metadata = json.load(f)
+        print(f"✅ Loaded metadata from: {metadata_path}")
+    
+    model_type = metadata.get('model_type', 'unknown')
+    
+    # Load model
+    if model_type in ['rf', 'xgb']:
+        model_dict = joblib.load(model_path)
+        print(f"✅ Loaded {model_type.upper()} model")
+    else:
+        # For neural models, need to rebuild architecture
+        window_size = metadata.get('window_size', 128)
+        task = metadata.get('task', 'binary')
+        
+        # Need to know number of features - this should be in metadata
+        print(f"⚠️  Neural model loading requires rebuilding architecture")
+        print(f"   Window size: {window_size}, Task: {task}")
+        print(f"   You may need to pass --window_size and other params")
+        
+        # For now, return None and let the calling code handle it
+        model_dict = {'model': None, 'scaler': None}
+        print(f"⚠️  Neural model loading not fully implemented in this version")
+    
+    # Load scaler if exists
+    scaler_path = metadata.get('scaler_path')
+    if scaler_path and Path(scaler_path).exists():
+        scaler = joblib.load(scaler_path)
+        if model_type in ['rf', 'xgb'] and model_dict.get('scaler') is None:
+            model_dict['scaler'] = scaler
+        print(f"✅ Loaded scaler from: {scaler_path}")
+    
+    print(f"\n📊 Model Info:")
+    print(f"   Type: {model_type}")
+    print(f"   Task: {metadata.get('task', 'unknown')}")
+    print(f"   Trained: {metadata.get('timestamp', 'unknown')}")
+    print(f"   Best Sharpe: {metadata.get('best_sharpe', 'unknown')}")
+    print(f"   Best Return: {metadata.get('best_return', 'unknown'):.2%}" if metadata.get('best_return') else '')
+    
+    return {
+        'model_dict': model_dict,
+        'metadata': metadata
+    }
+
+
+def list_models(models_dir: str = 'models') -> List[Dict]:
+    """List all available trained models"""
+    models = []
+    
+    if not Path(models_dir).exists():
+        return models
+    
+    for metadata_file in sorted(Path(models_dir).glob('*_metadata.json'), reverse=True):
+        try:
+            with open(metadata_file, 'r') as f:
+                metadata = json.load(f)
+            
+            model_path = metadata.get('model_path', str(metadata_file).replace('_metadata.json', '.pkl'))
+            
+            if Path(model_path).exists():
+                models.append({
+                    'model_path': model_path,
+                    'metadata_path': str(metadata_file),
+                    'model_type': metadata.get('model_type'),
+                    'timestamp': metadata.get('timestamp'),
+                    'sharpe': metadata.get('best_sharpe'),
+                    'return': metadata.get('best_return'),
+                    'task': metadata.get('task')
+                })
+        except Exception as e:
+            print(f"⚠️  Error reading {metadata_file}: {e}")
+    
+    return models
 
 
 # ==================== LIVE DEPLOYMENT (COMMENTED FOR SAFETY) ====================
@@ -1277,7 +1416,7 @@ def test_synthetic():
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Hybrid Sequence AI Trader')
+    parser = argparse.ArgumentParser(description='Hybrid Sequence AI Trader - Modular ML Trading System')
     
     # Data
     parser.add_argument('--csv', type=str, help='Path to CSV file with OHLCV data')
@@ -1285,10 +1424,12 @@ def main():
     parser.add_argument('--symbol', type=str, default='BTC/USDT', help='Trading symbol')
     parser.add_argument('--days', type=int, default=365, help='Days of data to download')
     
-    # Model
+    # Model management
     parser.add_argument('--model', type=str, default='rf', 
                        choices=['rf', 'xgb', 'cnn', 'transformer'],
                        help='Model type')
+    parser.add_argument('--load_model', type=str, help='Load trained model from path (skip training)')
+    parser.add_argument('--list_models', action='store_true', help='List all available trained models')
     parser.add_argument('--task', type=str, default='binary',
                        choices=['binary', 'regression'],
                        help='Task type')
@@ -1299,7 +1440,7 @@ def main():
     parser.add_argument('--threshold', type=float, default=0.001, help='Binary label threshold')
     
     # Training
-    parser.add_argument('--train', action='store_true', help='Run training')
+    parser.add_argument('--train', action='store_true', help='Run training (creates new model)')
     parser.add_argument('--n_folds', type=int, default=3, help='Number of CV folds')
     parser.add_argument('--epochs', type=int, default=50, help='Training epochs (neural models)')
     parser.add_argument('--batch_size', type=int, default=64, help='Batch size')
@@ -1313,10 +1454,10 @@ def main():
     
     # Forward testing
     parser.add_argument('--forward_test_days', type=int, default=0, 
-                       help='Run forward test on next N days')
+                       help='Run forward test on next N days (uses loaded or trained model)')
     
     # Paper trading
-    parser.add_argument('--paper_trade', action='store_true', help='Run paper trading')
+    parser.add_argument('--paper_trade', action='store_true', help='Run paper trading (uses loaded or trained model)')
     parser.add_argument('--paper_trade_bars', type=int, default=1440, 
                        help='Number of bars for paper trading')
     parser.add_argument('--latency_ms', type=int, default=100, help='Execution latency in ms')
@@ -1331,23 +1472,77 @@ def main():
         test_synthetic()
         return
     
+    # List available models
+    if args.list_models:
+        print("\n📚 Available Trained Models:")
+        print("=" * 80)
+        models = list_models('models')
+        
+        if not models:
+            print("No trained models found in models/ directory")
+            print("Train a model first with: --train")
+        else:
+            for i, model in enumerate(models, 1):
+                print(f"\n{i}. {model['model_type'].upper()} - {model['timestamp']}")
+                print(f"   Path: {model['model_path']}")
+                print(f"   Sharpe: {model['sharpe']:.2f}" if model['sharpe'] else "   Sharpe: N/A")
+                print(f"   Return: {model['return']:.2%}" if model['return'] else "   Return: N/A")
+                print(f"   Task: {model['task']}")
+                print(f"\n   To use: --load_model {model['model_path']}")
+        
+        print("=" * 80)
+        return
+    
     # Download data
     if args.download_data:
         output_file = args.csv or f"data/{args.symbol.replace('/', '_').lower()}_5m.csv"
         download_crypto_data(args.symbol, '5m', args.days, output_file)
         return
     
-    # Load data
-    if not args.csv:
-        print("❌ Please provide --csv or use --download_data")
+    # Check if we have data or model path
+    if not args.csv and not args.load_model:
+        print("❌ Please provide --csv for data or --load_model for a trained model")
+        print("   Use --list_models to see available models")
         return
     
-    df = load_data(args.csv)
-    if df.empty:
-        return
+    # Initialize model (either train or load)
+    best_model = None
+    model_type = args.model
     
-    # Training
-    if args.train:
+    # Load existing model (if specified)
+    if args.load_model:
+        print("\n🔄 LOAD MODE: Using existing trained model")
+        loaded = load_model(args.load_model)
+        best_model = loaded['model_dict']
+        metadata = loaded['metadata']
+        
+        # Override parameters from metadata
+        model_type = metadata.get('model_type', args.model)
+        args.window_size = metadata.get('window_size', args.window_size)
+        args.horizon = metadata.get('horizon', args.horizon)
+        args.threshold = metadata.get('threshold', args.threshold)
+        args.task = metadata.get('task', args.task)
+        
+        print(f"✅ Model loaded. Ready for forward test or paper trading.")
+        
+        # Need data for forward test or paper trading
+        if args.forward_test_days > 0 or args.paper_trade:
+            if not args.csv:
+                print("❌ Please provide --csv for data to test the model")
+                return
+    
+    # Training (if requested)
+    elif args.train:
+        print("\n🎓 TRAIN MODE: Creating new model")
+        
+        if not args.csv:
+            print("❌ Please provide --csv for training data")
+            return
+        
+        df = load_data(args.csv)
+        if df.empty:
+            return
+        
         results = walk_forward_cv(
             df, args.model, 
             window_size=args.window_size,
@@ -1365,22 +1560,46 @@ def main():
         )
         
         # Save artifacts
-        save_artifacts(results, args.model, output_dir='models')
+        save_artifacts(results, args.model, args.task, args.window_size,
+                      args.horizon, args.threshold, output_dir='models')
         
         # Get best model for forward/paper testing
         best_fold = max(results['fold_results'], 
                        key=lambda x: x['results']['metrics']['sharpe'])
         best_model = best_fold['model']
+        model_type = args.model
+        
+        print(f"\n✅ Training complete. Model saved.")
+        print(f"   You can now:")
+        print(f"   1. Forward test: --load_model <path> --forward_test_days 10")
+        print(f"   2. Paper trade: --load_model <path> --paper_trade")
+        
+        # Ask if user wants to continue with forward test
+        if not args.forward_test_days and not args.paper_trade:
+            print(f"\n💡 Training complete. No forward test or paper trade requested.")
+            return
     
     else:
-        # Load existing model
-        print("❌ Model loading not implemented. Run with --train first.")
+        print("❌ Please specify --train to create a model or --load_model to use existing")
+        print("   Use --list_models to see available trained models")
         return
+    
+    # Load data if needed for testing
+    if (args.forward_test_days > 0 or args.paper_trade) and args.csv:
+        df = load_data(args.csv)
+        if df.empty:
+            return
     
     # Forward testing
     if args.forward_test_days > 0:
+        print(f"\n🔮 FORWARD TEST MODE: Testing on next {args.forward_test_days} days")
+        
+        if best_model is None:
+            print("❌ No model available. Train first or load a model.")
+            return
+        
         forward_results = forward_test(
-            df, best_model, args.model,
+            df, best_model, model_type,
             forward_days=args.forward_test_days,
             window_size=args.window_size,
             horizon=args.horizon,
@@ -1394,8 +1613,14 @@ def main():
     
     # Paper trading
     if args.paper_trade:
+        print(f"\n📄 PAPER TRADE MODE: Simulating live trading for {args.paper_trade_bars} bars")
+        
+        if best_model is None:
+            print("❌ No model available. Train first or load a model.")
+            return
+        
         paper_results = paper_trade(
-            df, best_model, args.model,
+            df, best_model, model_type,
             num_bars=args.paper_trade_bars,
             window_size=args.window_size,
             horizon=args.horizon,
