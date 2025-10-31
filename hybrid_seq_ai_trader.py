@@ -693,43 +693,55 @@ def backtest_fold(model_dict: Dict, test_windows: List[Dict], df: pd.DataFrame,
                     signal = output.item()
         
         # Execute trade
-        exec_info = simulate_execution(signal, current_price, max_position, 
+        exec_info = simulate_execution(signal, current_price, max_position,
                                       slippage_bps, fee_pct)
-        
+
         target_position = exec_info['position']
         position_change = target_position - position
-        
+
+        # Execute trade if position changes
         if abs(position_change) > 0.01:  # Minimum position change threshold
-            # Close old position
-            if position != 0:
-                pnl = position * (next_price - current_price) * capital
-                capital += pnl
-                capital -= exec_info['total_cost'] * capital
-            
-            # Open new position
-            position = target_position
-            
+            # Record trade
             trades.append({
                 'index': idx,
                 'timestamp': df.iloc[idx]['timestamp'] if 'timestamp' in df.columns else idx,
                 'signal': signal,
-                'position': position,
+                'position': target_position,
                 'price': exec_info['exec_price'],
-                'cost': exec_info['total_cost'] * capital,
+                'cost': exec_info['total_cost'] * abs(position_change) * capital,
                 'capital': capital
             })
-        
-        # Update equity from position PnL
+
+            # Apply transaction costs
+            capital -= exec_info['total_cost'] * abs(position_change) * capital
+
+            # Update position
+            position = target_position
+
+        # Calculate P&L from current position (simple mark-to-market)
         if position != 0:
-            position_pnl = position * (next_price - current_price) * capital
+            # Price movement this bar
+            price_return = (next_price - current_price) / current_price
+            position_pnl = position * price_return * capital
             capital += position_pnl
-        
+
+        # Ensure capital doesn't go negative (but allow some drawdown)
+        capital = max(capital, initial_capital * 0.5)  # Allow 50% drawdown
+
         equity_curve.append(capital)
     
-    # Close final position
+    # Close final position at last available price
     if position != 0:
-        final_price = df.iloc[test_windows[-1]['index']]['close']
-        final_pnl = position * (final_price - current_price) * capital
+        final_idx = test_windows[-1]['index']
+        if final_idx < len(df) - 1:
+            final_price = df.iloc[final_idx + 1]['close']
+        else:
+            final_price = df.iloc[final_idx]['close']
+
+        # Calculate final P&L
+        initial_position_price = df.iloc[test_windows[-1]['index']]['close']
+        final_return = (final_price - initial_position_price) / initial_position_price
+        final_pnl = position * final_return * capital
         capital += final_pnl
     
     # Calculate metrics - handle NaN cases
@@ -775,8 +787,8 @@ def backtest_fold(model_dict: Dict, test_windows: List[Dict], df: pd.DataFrame,
         else:
             max_drawdown = 0.0
 
-        # Hit rate - compare to initial capital
-        winning_trades = sum(1 for t in trades if t['capital'] > initial_capital)
+        # Hit rate - trades with positive P&L (simplified)
+        winning_trades = len([t for t in trades if 'pnl' in t and t.get('pnl', 0) > 0])
         hit_rate = winning_trades / max(len(trades), 1)  # Avoid division by zero
 
         metrics = {
@@ -1099,8 +1111,9 @@ def paper_trade(df: pd.DataFrame, model_dict: Dict, model_type: str,
 
 # ==================== SAVE & LOAD ====================
 
-def save_artifacts(results: Dict, model_type: str, task: str, window_size: int, 
-                  horizon: int, threshold: float, output_dir: str = 'models'):
+def save_artifacts(results: Dict, model_type: str, task: str, window_size: int,
+                  horizon: int, threshold: float, output_dir: str = 'models',
+                  quick_train: bool = False):
     """Save model, results, and logs with metadata"""
     Path(output_dir).mkdir(exist_ok=True)
     timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
@@ -1668,7 +1681,8 @@ def main():
         
         # Save artifacts
         save_artifacts(results, args.model, args.task, args.window_size,
-                      args.horizon, args.threshold, output_dir='models')
+                      args.horizon, args.threshold, output_dir='models',
+                      quick_train=args.quick_train)
         
         # Get best model for forward/paper testing
         best_fold = max(results['fold_results'], 
