@@ -1,0 +1,14 @@
+{
+  "model_type": "rf",
+  "task": "binary",
+  "timestamp": "20251031_055306",
+  "window_size": 128,
+  "horizon": 5,
+  "threshold": 0.001,
+  "best_fold": 1,
+  "best_sharpe": NaN,
+  "best_return": NaN,
+  "python_version": "3.10.12 (main, Feb  4 2025, 14:57:36) [GCC 11.4.0]",
+  "model_path": "models/rf_model_20251031_055306.pkl",
+  "scaler_path": "models/rf_scaler_20251031_055306.pkl"
+}

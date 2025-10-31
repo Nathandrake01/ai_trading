@@ -749,11 +749,17 @@ def walk_forward_cv(df: pd.DataFrame, model_type: str, window_size: int = 128,
         
         print(f"Train: {len(train_windows)}, Val: {len(val_windows)}, Test: {len(test_windows)}")
         
-        # Train
+        # Train - pass all training kwargs
         model_dict = train_fold(model_type, train_windows, val_windows, task, **kwargs)
         
-        # Backtest
-        results = backtest_fold(model_dict, test_windows, df, model_type, task, **kwargs)
+        # Backtest - only pass backtest-related kwargs
+        backtest_kwargs = {
+            'initial_capital': kwargs.get('initial_capital', 10000.0),
+            'max_position': kwargs.get('max_position', 0.5),
+            'slippage_bps': kwargs.get('slippage_bps', 5.0),
+            'fee_pct': kwargs.get('fee_pct', 0.001)
+        }
+        results = backtest_fold(model_dict, test_windows, df, model_type, task, **backtest_kwargs)
         
         # Save fold results
         fold_results.append({
@@ -832,8 +838,14 @@ def forward_test(df: pd.DataFrame, model_dict: Dict, model_type: str,
     test_windows = make_windows(test_features, window_size, stride=1)
     print(f"Forward test windows: {len(test_windows)}")
     
-    # Backtest on forward period
-    results = backtest_fold(model_dict, test_windows, test_df, model_type, task, **kwargs)
+    # Backtest on forward period - only pass backtest-related kwargs
+    backtest_kwargs = {
+        'initial_capital': kwargs.get('initial_capital', 10000.0),
+        'max_position': kwargs.get('max_position', 0.5),
+        'slippage_bps': kwargs.get('slippage_bps', 5.0),
+        'fee_pct': kwargs.get('fee_pct', 0.001)
+    }
+    results = backtest_fold(model_dict, test_windows, test_df, model_type, task, **backtest_kwargs)
     
     # Print results
     metrics = results['metrics']

@@ -1,0 +1,38 @@
+{
+  "model_type": "rf",
+  "task": "binary",
+  "timestamp": "20251031_055306",
+  "combined_metrics": {
+    "avg_return": NaN,
+    "avg_sharpe": NaN,
+    "avg_drawdown": NaN
+  },
+  "fold_metrics": [
+    {
+      "fold": 1,
+      "metrics": {
+        "final_capital": NaN,
+        "total_return": NaN,
+        "cagr": NaN,
+        "annual_vol": NaN,
+        "sharpe": NaN,
+        "max_drawdown": NaN,
+        "hit_rate": 0.01350502512562814,
+        "num_trades": 6368
+      }
+    },
+    {
+      "fold": 2,
+      "metrics": {
+        "final_capital": NaN,
+        "total_return": NaN,
+        "cagr": NaN,
+        "annual_vol": NaN,
+        "sharpe": NaN,
+        "max_drawdown": NaN,
+        "hit_rate": 0.009889753566796368,
+        "num_trades": 6168
+      }
+    }
+  ]
+}
