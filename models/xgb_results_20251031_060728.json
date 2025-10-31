@@ -1,0 +1,38 @@
+{
+  "model_type": "xgb",
+  "task": "regression",
+  "timestamp": "20251031_060728",
+  "combined_metrics": {
+    "avg_return": NaN,
+    "avg_sharpe": 0.0,
+    "avg_drawdown": NaN
+  },
+  "fold_metrics": [
+    {
+      "fold": 1,
+      "metrics": {
+        "final_capital": NaN,
+        "total_return": NaN,
+        "cagr": NaN,
+        "annual_vol": 0.0,
+        "sharpe": 0.0,
+        "max_drawdown": NaN,
+        "hit_rate": 0.04586902459242885,
+        "num_trades": 3619
+      }
+    },
+    {
+      "fold": 2,
+      "metrics": {
+        "final_capital": NaN,
+        "total_return": NaN,
+        "cagr": NaN,
+        "annual_vol": 0.0,
+        "sharpe": 0.0,
+        "max_drawdown": NaN,
+        "hit_rate": 0.01256512411890898,
+        "num_trades": 3263
+      }
+    }
+  ]
+}

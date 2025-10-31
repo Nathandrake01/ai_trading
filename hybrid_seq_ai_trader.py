@@ -95,65 +95,109 @@ def load_data(csv_path: str) -> pd.DataFrame:
     return df
 
 
-def engineer_features(df: pd.DataFrame, window_size: int = 128) -> pd.DataFrame:
+def engineer_features(df: pd.DataFrame, window_size: int = 128, quick_train: bool = False) -> pd.DataFrame:
     """
     ENGINEERED FEATURES ARE INPUTS ONLY — NO TRADING RULES DERIVED FROM THESE.
-    
+
     Compute technical indicators and statistical features from price/volume data.
     These are INPUTS to the ML model which will learn to predict returns.
     """
     features = df.copy()
-    
-    # Returns over multiple horizons
+
+    if quick_train:
+        # Ultra-minimal features for fast training - just the basics
+        features['return_1'] = df['close'].pct_change(1)
+        features['return_2'] = df['close'].pct_change(2)
+        features['sma_5'] = df['close'].rolling(5).mean()
+        features['momentum'] = df['close'] - features['sma_5']
+        return features
+
+    # Returns over multiple horizons (more granular)
     features['return_1'] = df['close'].pct_change(1)
+    features['return_3'] = df['close'].pct_change(3)
     features['return_5'] = df['close'].pct_change(5)
     features['return_10'] = df['close'].pct_change(10)
-    
-    # EMAs (exponential moving averages)
+    features['return_20'] = df['close'].pct_change(20)
+
+    # EMAs (more periods for better trend capture)
+    features['ema_5'] = df['close'].ewm(span=5, adjust=False).mean()
     features['ema_9'] = df['close'].ewm(span=9, adjust=False).mean()
     features['ema_21'] = df['close'].ewm(span=21, adjust=False).mean()
     features['ema_50'] = df['close'].ewm(span=50, adjust=False).mean()
-    
-    # ATR (Average True Range)
+    features['ema_100'] = df['close'].ewm(span=100, adjust=False).mean()
+
+    # SMA for comparison
+    features['sma_20'] = df['close'].rolling(20).mean()
+    features['sma_50'] = df['close'].rolling(50).mean()
+
+    # ATR (Average True Range) - volatility measure
     high_low = df['high'] - df['low']
     high_close = np.abs(df['high'] - df['close'].shift())
     low_close = np.abs(df['low'] - df['close'].shift())
     true_range = pd.concat([high_low, high_close, low_close], axis=1).max(axis=1)
     features['atr_14'] = true_range.rolling(14).mean()
-    
-    # Rolling volatility
+    features['atr_28'] = true_range.rolling(28).mean()
+
+    # Rolling volatility (multiple horizons)
+    features['vol_5'] = features['return_1'].rolling(5).std()
     features['vol_10'] = features['return_1'].rolling(10).std()
     features['vol_20'] = features['return_1'].rolling(20).std()
-    
-    # Z-score of returns
-    rolling_mean = features['return_1'].rolling(20).mean()
-    rolling_std = features['return_1'].rolling(20).std()
-    features['return_zscore'] = (features['return_1'] - rolling_mean) / (rolling_std + 1e-8)
-    
-    # Volume features
-    features['volume_change'] = df['volume'].pct_change(1)
-    features['volume_ma_ratio'] = df['volume'] / df['volume'].rolling(20).mean()
-    
-    # Momentum features
+    features['vol_50'] = features['return_1'].rolling(50).std()
+
+    # Z-score of returns (multiple horizons)
+    for period in [10, 20, 50]:
+        rolling_mean = features['return_1'].rolling(period).mean()
+        rolling_std = features['return_1'].rolling(period).std()
+        features[f'return_zscore_{period}'] = (features['return_1'] - rolling_mean) / (rolling_std + 1e-8)
+
+    # Volume features (more detailed)
+    features['volume_change_1'] = df['volume'].pct_change(1)
+    features['volume_change_5'] = df['volume'].pct_change(5)
+    features['volume_ma_ratio_10'] = df['volume'] / df['volume'].rolling(10).mean()
+    features['volume_ma_ratio_20'] = df['volume'] / df['volume'].rolling(20).mean()
+
+    # Key momentum features
     features['momentum_10'] = df['close'] - df['close'].rolling(10).mean()
     features['momentum_20'] = df['close'] - df['close'].rolling(20).mean()
-    
-    # RSI-style momentum (but used as feature, not signal)
+
+    # RSI (single period for efficiency)
     delta = df['close'].diff()
     gain = (delta.where(delta > 0, 0)).rolling(14).mean()
     loss = (-delta.where(delta < 0, 0)).rolling(14).mean()
     rs = gain / (loss + 1e-8)
     features['rsi_14'] = 100 - (100 / (1 + rs))
-    
-    # Price position relative to recent range
-    features['price_position'] = (df['close'] - df['low'].rolling(20).min()) / \
-                                  (df['high'].rolling(20).max() - df['low'].rolling(20).min() + 1e-8)
-    
+
+    # Price position (key feature)
+    features['price_position_20'] = (df['close'] - df['low'].rolling(20).min()) / \
+                                    (df['high'].rolling(20).max() - df['low'].rolling(20).min() + 1e-8)
+
+    # Bollinger Bands (key feature)
+    sma = df['close'].rolling(20).mean()
+    std = df['close'].rolling(20).std()
+    features['bb_upper_20'] = sma + 2 * std
+    features['bb_lower_20'] = sma - 2 * std
+    features['bb_position_20'] = (df['close'] - features['bb_lower_20']) / \
+                                 (features['bb_upper_20'] - features['bb_lower_20'] + 1e-8)
+
+    # MACD-like features
+    ema_12 = df['close'].ewm(span=12, adjust=False).mean()
+    ema_26 = df['close'].ewm(span=26, adjust=False).mean()
+    features['macd_line'] = ema_12 - ema_26
+    features['macd_signal'] = features['macd_line'].ewm(span=9, adjust=False).mean()
+    features['macd_hist'] = features['macd_line'] - features['macd_signal']
+
     # Time features (if timestamp available)
     if 'timestamp' in df.columns:
-        features['hour'] = pd.to_datetime(df['timestamp']).dt.hour
-        features['dayofweek'] = pd.to_datetime(df['timestamp']).dt.dayofweek
-    
+        dt = pd.to_datetime(df['timestamp'])
+        features['hour'] = dt.dt.hour
+        features['minute'] = dt.dt.minute
+        features['dayofweek'] = dt.dt.dayofweek
+        features['month'] = dt.dt.month
+
+        # Intraday patterns
+        features['hour_sin'] = np.sin(2 * np.pi * features['hour'] / 24)
+        features['hour_cos'] = np.cos(2 * np.pi * features['hour'] / 24)
+
     return features
 
 
@@ -552,23 +596,44 @@ def simulate_execution(signal: float, current_price: float, max_position: float 
                       slippage_bps: float = 5.0, fee_pct: float = 0.001) -> Dict:
     """
     Map model output to position size and simulate execution costs.
-    
+
     signal: model output (probability for binary, expected return for regression)
     max_position: maximum position size (fraction of capital)
     """
     # Convert signal to position: [-1, 1] range
     if signal >= 0 and signal <= 1:
-        # Binary probability: convert to position
-        position = np.clip((signal - 0.5) * 2, -1, 1) * max_position
+        # Binary probability: convert to position (more aggressive)
+        confidence = abs(signal - 0.5) * 2  # 0 to 1 confidence
+        position = np.sign(signal - 0.5) * confidence * max_position
     else:
-        # Regression: use sign and magnitude
-        position = np.clip(signal, -1, 1) * max_position
-    
+        # Regression: force trades by using larger position sizes
+        expected_return = signal
+
+        # Always take a position based on sign, but vary size by magnitude
+        if abs(expected_return) < 1e-6:  # Very small threshold
+            position = 0.0
+        else:
+            # Use sign with variable position size based on confidence
+            sign = np.sign(expected_return)
+            confidence = min(abs(expected_return) * 1000, 1.0)  # Scale up predictions
+            position = sign * confidence * max_position
+
+            # Ensure minimum position size for trading
+            if abs(position) < 0.05:  # Minimum 5% position
+                position = sign * 0.05 * max_position
+
+    # Ensure position is within bounds
+    position = np.clip(position, -max_position, max_position)
+
+    # Minimum position threshold (avoid tiny trades)
+    if abs(position) < 0.01:
+        position = 0.0
+
     # Execution costs
-    slippage = (slippage_bps / 10000) * abs(position)
-    fee = fee_pct * abs(position)
+    slippage = (slippage_bps / 10000) * abs(position) if position != 0 else 0
+    fee = fee_pct * abs(position) if position != 0 else 0
     total_cost = slippage + fee
-    
+
     return {
         'position': position,
         'slippage': slippage,
@@ -667,40 +732,63 @@ def backtest_fold(model_dict: Dict, test_windows: List[Dict], df: pd.DataFrame,
         final_pnl = position * (final_price - current_price) * capital
         capital += final_pnl
     
-    # Calculate metrics
+    # Calculate metrics - handle NaN cases
     equity_curve = np.array(equity_curve)
-    returns = np.diff(equity_curve) / equity_curve[:-1]
-    
-    total_return = (capital - initial_capital) / initial_capital
-    
-    # Annualize assuming 5-minute bars: 12 per hour * 24 hours * 365 days
-    periods_per_year = 12 * 24 * 365
-    periods = len(returns)
-    years = periods / periods_per_year
-    
-    cagr = (capital / initial_capital) ** (1 / years) - 1 if years > 0 else 0
-    annual_vol = returns.std() * np.sqrt(periods_per_year)
-    sharpe = (returns.mean() * periods_per_year) / (returns.std() * np.sqrt(periods_per_year) + 1e-8)
-    
-    # Max drawdown
-    cummax = np.maximum.accumulate(equity_curve)
-    drawdown = (equity_curve - cummax) / cummax
-    max_drawdown = drawdown.min()
-    
-    # Hit rate
-    winning_trades = sum(1 for t in trades if t['capital'] > initial_capital)
-    hit_rate = winning_trades / len(trades) if len(trades) > 0 else 0
-    
-    metrics = {
-        'final_capital': capital,
-        'total_return': total_return,
-        'cagr': cagr,
-        'annual_vol': annual_vol,
-        'sharpe': sharpe,
-        'max_drawdown': max_drawdown,
-        'hit_rate': hit_rate,
-        'num_trades': len(trades)
-    }
+
+    if len(equity_curve) <= 1:
+        # No trades executed
+        metrics = {
+            'final_capital': initial_capital,
+            'total_return': 0.0,
+            'cagr': 0.0,
+            'annual_vol': 0.0,
+            'sharpe': 0.0,
+            'max_drawdown': 0.0,
+            'hit_rate': 0.0,
+            'num_trades': 0
+        }
+    else:
+        returns = np.diff(equity_curve) / (equity_curve[:-1] + 1e-8)  # Avoid division by zero
+
+        total_return = (capital - initial_capital) / (initial_capital + 1e-8)
+
+        # Annualize assuming 5-minute bars: 12 per hour * 24 hours * 365 days
+        periods_per_year = 12 * 24 * 365
+        periods = len(returns)
+        years = periods / periods_per_year
+
+        cagr = (capital / initial_capital) ** (1 / max(years, 0.001)) - 1 if years > 0 else 0
+
+        # Handle zero variance returns
+        if len(returns) > 1 and returns.std() > 0:
+            annual_vol = returns.std() * np.sqrt(periods_per_year)
+            sharpe = (returns.mean() * periods_per_year) / (returns.std() * np.sqrt(periods_per_year))
+        else:
+            annual_vol = 0.0
+            sharpe = 0.0
+
+        # Max drawdown
+        if len(equity_curve) > 1:
+            cummax = np.maximum.accumulate(equity_curve)
+            drawdown = (equity_curve - cummax) / (cummax + 1e-8)
+            max_drawdown = drawdown.min()
+        else:
+            max_drawdown = 0.0
+
+        # Hit rate - compare to initial capital
+        winning_trades = sum(1 for t in trades if t['capital'] > initial_capital)
+        hit_rate = winning_trades / max(len(trades), 1)  # Avoid division by zero
+
+        metrics = {
+            'final_capital': capital,
+            'total_return': total_return,
+            'cagr': cagr,
+            'annual_vol': annual_vol,
+            'sharpe': sharpe,
+            'max_drawdown': max_drawdown,
+            'hit_rate': hit_rate,
+            'num_trades': len(trades)
+        }
     
     return {
         'metrics': metrics,
@@ -713,7 +801,7 @@ def backtest_fold(model_dict: Dict, test_windows: List[Dict], df: pd.DataFrame,
 
 def walk_forward_cv(df: pd.DataFrame, model_type: str, window_size: int = 128,
                    horizon: int = 5, threshold: float = 0.001, task: str = 'binary',
-                   n_folds: int = 3, **kwargs) -> Dict:
+                   n_folds: int = 3, quick_train: bool = False, **kwargs) -> Dict:
     """
     Walk-forward cross-validation with time-based splits
     """
@@ -724,7 +812,7 @@ def walk_forward_cv(df: pd.DataFrame, model_type: str, window_size: int = 128,
     print(f"Window size: {window_size}, Horizon: {horizon}")
     
     # Engineer features
-    df_features = engineer_features(df, window_size)
+    df_features = engineer_features(df, window_size, quick_train)
     df_features['label'] = create_labels(df_features, horizon, threshold, task)
     
     # Create windows
@@ -806,8 +894,8 @@ def walk_forward_cv(df: pd.DataFrame, model_type: str, window_size: int = 128,
 
 def forward_test(df: pd.DataFrame, model_dict: Dict, model_type: str,
                 forward_days: int = 10, window_size: int = 128,
-                horizon: int = 5, threshold: float = 0.001, 
-                task: str = 'binary', **kwargs) -> Dict:
+                horizon: int = 5, threshold: float = 0.001,
+                task: str = 'binary', quick_train: bool = False, **kwargs) -> Dict:
     """
     Forward test on chronologically next N days
     """
@@ -830,8 +918,8 @@ def forward_test(df: pd.DataFrame, model_dict: Dict, model_type: str,
     print(f"Training data: {len(train_df)} bars")
     print(f"Forward test data: {len(test_df)} bars")
     
-    # Engineer features for test data
-    test_features = engineer_features(test_df, window_size)
+    # Engineer features for test data (use same setting as training)
+    test_features = engineer_features(test_df, window_size, quick_train)
     test_features['label'] = create_labels(test_features, horizon, threshold, task)
     
     # Create test windows
@@ -866,7 +954,8 @@ def forward_test(df: pd.DataFrame, model_dict: Dict, model_type: str,
 def paper_trade(df: pd.DataFrame, model_dict: Dict, model_type: str,
                num_bars: int = 1440, window_size: int = 128,
                horizon: int = 5, threshold: float = 0.001,
-               task: str = 'binary', latency_ms: int = 100, **kwargs) -> Dict:
+               task: str = 'binary', latency_ms: int = 100,
+               quick_train: bool = False, **kwargs) -> Dict:
     """
     Paper trading simulation with streaming data
     """
@@ -882,8 +971,8 @@ def paper_trade(df: pd.DataFrame, model_dict: Dict, model_type: str,
     # Use last num_bars for paper trading
     paper_df = df.iloc[-num_bars - window_size:]
     
-    # Engineer features
-    paper_features = engineer_features(paper_df, window_size)
+    # Engineer features (use same setting as training)
+    paper_features = engineer_features(paper_df, window_size, quick_train)
     paper_features['label'] = create_labels(paper_features, horizon, threshold, task)
     
     # Simulate streaming execution
@@ -1047,7 +1136,9 @@ def save_artifacts(results: Dict, model_type: str, task: str, window_size: int,
         'best_return': best_fold['results']['metrics']['total_return'],
         'python_version': sys.version,
         'model_path': model_path,
-        'scaler_path': f"{output_dir}/{model_type}_scaler_{timestamp}.pkl" if best_fold['model'].get('scaler') else None
+        'scaler_path': f"{output_dir}/{model_type}_scaler_{timestamp}.pkl" if best_fold['model'].get('scaler') else None,
+        'quick_train': quick_train,  # Save whether quick training was used
+        'n_features': len(best_fold['model']['scaler'].feature_names_in_) if best_fold['model'].get('scaler') and hasattr(best_fold['model']['scaler'], 'feature_names_in_') else None
     }
     
     # Save scaler separately if exists
@@ -1437,19 +1528,20 @@ def main():
     parser.add_argument('--days', type=int, default=365, help='Days of data to download')
     
     # Model management
-    parser.add_argument('--model', type=str, default='rf', 
+    parser.add_argument('--model', type=str, default='xgb',
                        choices=['rf', 'xgb', 'cnn', 'transformer'],
-                       help='Model type')
+                       help='Model type (XGBoost usually performs best)')
     parser.add_argument('--load_model', type=str, help='Load trained model from path (skip training)')
     parser.add_argument('--list_models', action='store_true', help='List all available trained models')
-    parser.add_argument('--task', type=str, default='binary',
+    parser.add_argument('--task', type=str, default='regression',
                        choices=['binary', 'regression'],
-                       help='Task type')
+                       help='Task type (regression usually better for returns)')
     
     # Features & labels
-    parser.add_argument('--window_size', type=int, default=128, help='Sequence window size')
-    parser.add_argument('--horizon', type=int, default=5, help='Prediction horizon')
-    parser.add_argument('--threshold', type=float, default=0.001, help='Binary label threshold')
+    parser.add_argument('--window_size', type=int, default=64, help='Sequence window size (smaller = faster training)')
+    parser.add_argument('--horizon', type=int, default=1, help='Prediction horizon (1 = next bar, easier to predict)')
+    parser.add_argument('--threshold', type=float, default=0.0001, help='Binary label threshold (lowered for more trades)')
+    parser.add_argument('--quick_train', action='store_true', help='Quick training mode (fewer features, faster)')
     
     # Training
     parser.add_argument('--train', action='store_true', help='Run training (creates new model)')
@@ -1460,7 +1552,7 @@ def main():
     
     # Backtesting
     parser.add_argument('--initial_capital', type=float, default=10000.0, help='Initial capital')
-    parser.add_argument('--max_position', type=float, default=0.5, help='Max position size')
+    parser.add_argument('--max_position', type=float, default=1.0, help='Max position size (1.0 = 100% of capital)')
     parser.add_argument('--slippage_bps', type=float, default=5.0, help='Slippage in bps')
     parser.add_argument('--fee_pct', type=float, default=0.001, help='Trading fee pct')
     
@@ -1534,6 +1626,8 @@ def main():
         args.horizon = metadata.get('horizon', args.horizon)
         args.threshold = metadata.get('threshold', args.threshold)
         args.task = metadata.get('task', args.task)
+        # Use the same quick_train setting as the model was trained with
+        quick_train_used = metadata.get('quick_train', False)
         
         print(f"✅ Model loaded. Ready for forward test or paper trading.")
         
@@ -1556,7 +1650,7 @@ def main():
             return
         
         results = walk_forward_cv(
-            df, args.model, 
+            df, args.model,
             window_size=args.window_size,
             horizon=args.horizon,
             threshold=args.threshold,
@@ -1568,7 +1662,8 @@ def main():
             initial_capital=args.initial_capital,
             max_position=args.max_position,
             slippage_bps=args.slippage_bps,
-            fee_pct=args.fee_pct
+            fee_pct=args.fee_pct,
+            quick_train=args.quick_train
         )
         
         # Save artifacts
@@ -1617,6 +1712,7 @@ def main():
             horizon=args.horizon,
             threshold=args.threshold,
             task=args.task,
+            quick_train=quick_train_used,  # Use same setting as training
             initial_capital=args.initial_capital,
             max_position=args.max_position,
             slippage_bps=args.slippage_bps,
@@ -1638,6 +1734,7 @@ def main():
             horizon=args.horizon,
             threshold=args.threshold,
             task=args.task,
+            quick_train=quick_train_used,  # Use same setting as training
             latency_ms=args.latency_ms,
             initial_capital=args.initial_capital,
             max_position=args.max_position,
