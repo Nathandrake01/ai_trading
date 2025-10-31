@@ -592,8 +592,8 @@ def train_fold(model_type: str, train_windows: List[Dict], val_windows: List[Dic
 
 # ==================== BACKTESTING ====================
 
-def simulate_execution(signal: float, current_price: float, max_position: float = 0.5,
-                      slippage_bps: float = 5.0, fee_pct: float = 0.001) -> Dict:
+def simulate_execution(signal: float, current_price: float, max_position: float = 3.0,
+                      slippage_bps: float = 5.0, fee_pct: float = 0.001, leverage: float = 5.0) -> Dict:
     """
     Map model output to position size and simulate execution costs.
 
@@ -606,21 +606,25 @@ def simulate_execution(signal: float, current_price: float, max_position: float 
         confidence = abs(signal - 0.5) * 2  # 0 to 1 confidence
         position = np.sign(signal - 0.5) * confidence * max_position
     else:
-        # Regression: force trades by using larger position sizes
+        # HIGH-RISK AGGRESSIVE POSITIONING FOR 100%+ RETURNS
         expected_return = signal
 
-        # Always take a position based on sign, but vary size by magnitude
-        if abs(expected_return) < 1e-6:  # Very small threshold
+        # Extremely aggressive sizing for massive returns
+        if abs(expected_return) < 1e-7:  # Tiny threshold
             position = 0.0
         else:
-            # Use sign with variable position size based on confidence
+            # Scale position by predicted return + leverage multiplier
+            # For 10-bar predictions, expected_return might be 0.02-0.20
+            # Multiply by leverage (5x) and max_position (3x) for 15x total leverage
             sign = np.sign(expected_return)
-            confidence = min(abs(expected_return) * 1000, 1.0)  # Scale up predictions
-            position = sign * confidence * max_position
+            magnitude = abs(expected_return)
+            confidence = min(magnitude * leverage * 50, 1.0)  # Aggressive scaling
+            position = sign * confidence * max_position * leverage
 
-            # Ensure minimum position size for trading
-            if abs(position) < 0.05:  # Minimum 5% position
-                position = sign * 0.05 * max_position
+            # Minimum position for high-frequency trading
+            min_pos = max_position * leverage * 0.3  # At least 30% of leveraged position
+            if abs(position) < min_pos:
+                position = sign * min_pos
 
     # Ensure position is within bounds
     position = np.clip(position, -max_position, max_position)
@@ -645,8 +649,8 @@ def simulate_execution(signal: float, current_price: float, max_position: float 
 
 def backtest_fold(model_dict: Dict, test_windows: List[Dict], df: pd.DataFrame,
                  model_type: str, task: str = 'binary',
-                 initial_capital: float = 10000.0, max_position: float = 0.5,
-                 slippage_bps: float = 5.0, fee_pct: float = 0.001) -> Dict:
+                 initial_capital: float = 10000.0, max_position: float = 3.0,
+                 slippage_bps: float = 5.0, fee_pct: float = 0.001, leverage: float = 5.0) -> Dict:
     """
     Backtest model on test fold with execution simulation
     """
@@ -692,9 +696,9 @@ def backtest_fold(model_dict: Dict, test_windows: List[Dict], df: pd.DataFrame,
                 else:
                     signal = output.item()
         
-        # Execute trade
+        # Execute trade with extreme leverage
         exec_info = simulate_execution(signal, current_price, max_position,
-                                      slippage_bps, fee_pct)
+                                      slippage_bps, fee_pct, leverage)
 
         target_position = exec_info['position']
         position_change = target_position - position
@@ -859,6 +863,7 @@ def walk_forward_cv(df: pd.DataFrame, model_type: str, window_size: int = 128,
             'slippage_bps': kwargs.get('slippage_bps', 5.0),
             'fee_pct': kwargs.get('fee_pct', 0.001)
         }
+        backtest_kwargs['leverage'] = kwargs.get('leverage', 5.0)
         results = backtest_fold(model_dict, test_windows, df, model_type, task, **backtest_kwargs)
         
         # Save fold results
@@ -941,9 +946,10 @@ def forward_test(df: pd.DataFrame, model_dict: Dict, model_type: str,
     # Backtest on forward period - only pass backtest-related kwargs
     backtest_kwargs = {
         'initial_capital': kwargs.get('initial_capital', 10000.0),
-        'max_position': kwargs.get('max_position', 0.5),
+        'max_position': kwargs.get('max_position', 3.0),
         'slippage_bps': kwargs.get('slippage_bps', 5.0),
-        'fee_pct': kwargs.get('fee_pct', 0.001)
+        'fee_pct': kwargs.get('fee_pct', 0.001),
+        'leverage': kwargs.get('leverage', 5.0)
     }
     results = backtest_fold(model_dict, test_windows, test_df, model_type, task, **backtest_kwargs)
     
@@ -967,7 +973,7 @@ def paper_trade(df: pd.DataFrame, model_dict: Dict, model_type: str,
                num_bars: int = 1440, window_size: int = 128,
                horizon: int = 5, threshold: float = 0.001,
                task: str = 'binary', latency_ms: int = 100,
-               quick_train: bool = False, **kwargs) -> Dict:
+               quick_train: bool = False, leverage: float = 5.0, **kwargs) -> Dict:
     """
     Paper trading simulation with streaming data
     """
@@ -1051,11 +1057,12 @@ def paper_trade(df: pd.DataFrame, model_dict: Dict, model_type: str,
                 else:
                     signal = output.item()
         
-        # Execute
-        exec_info = simulate_execution(signal, current_price, 
-                                      kwargs.get('max_position', 0.5),
+        # Execute with extreme leverage
+        exec_info = simulate_execution(signal, current_price,
+                                      kwargs.get('max_position', 3.0),
                                       kwargs.get('slippage_bps', 5.0),
-                                      kwargs.get('fee_pct', 0.001))
+                                      kwargs.get('fee_pct', 0.001),
+                                      leverage)
         
         target_position = exec_info['position']
         position_change = target_position - position
@@ -1552,7 +1559,7 @@ def main():
     
     # Features & labels
     parser.add_argument('--window_size', type=int, default=64, help='Sequence window size (smaller = faster training)')
-    parser.add_argument('--horizon', type=int, default=1, help='Prediction horizon (1 = next bar, easier to predict)')
+    parser.add_argument('--horizon', type=int, default=10, help='Prediction horizon (10 = next 10 bars, swing trading)')
     parser.add_argument('--threshold', type=float, default=0.0001, help='Binary label threshold (lowered for more trades)')
     parser.add_argument('--quick_train', action='store_true', help='Quick training mode (fewer features, faster)')
     
@@ -1565,9 +1572,10 @@ def main():
     
     # Backtesting
     parser.add_argument('--initial_capital', type=float, default=10000.0, help='Initial capital')
-    parser.add_argument('--max_position', type=float, default=1.0, help='Max position size (1.0 = 100% of capital)')
+    parser.add_argument('--max_position', type=float, default=3.0, help='Max position size (3.0 = 300% of capital, leverage)')
     parser.add_argument('--slippage_bps', type=float, default=5.0, help='Slippage in bps')
     parser.add_argument('--fee_pct', type=float, default=0.001, help='Trading fee pct')
+    parser.add_argument('--leverage', type=float, default=5.0, help='Additional leverage multiplier')
     
     # Forward testing
     parser.add_argument('--forward_test_days', type=int, default=0, 
@@ -1753,7 +1761,8 @@ def main():
             initial_capital=args.initial_capital,
             max_position=args.max_position,
             slippage_bps=args.slippage_bps,
-            fee_pct=args.fee_pct
+            fee_pct=args.fee_pct,
+            leverage=args.leverage
         )
 
 
